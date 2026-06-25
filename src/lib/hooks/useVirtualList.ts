@@ -132,6 +132,7 @@ export function useVirtualList<TItem>(options: UseVirtualListOptions<TItem>): Us
       const adjustedTargetScrollTop = getAdjustedTargetScrollTop(targetScrollTop, scrollDirection);
 
       await scrollToByRaf(container, adjustedTargetScrollTop);
+      setScrollTop(container.scrollTop);
       await correctAnchorScrollPosition({
         container,
         targetKey: targetItem.key,
@@ -139,6 +140,7 @@ export function useVirtualList<TItem>(options: UseVirtualListOptions<TItem>): Us
         scrollDirection,
         correctionStep
       });
+      setScrollTop(container.scrollTop);
     }
   );
 

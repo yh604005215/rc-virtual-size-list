@@ -14,6 +14,7 @@ interface TreeItem {
 }
 
 let frameIdSeed = 0;
+let frameTimestamp = 0;
 let frameQueue: Array<{
   callback: FrameRequestCallback;
   id: number;
@@ -24,9 +25,53 @@ function flushAnimationFrames(maxFrames = Number.POSITIVE_INFINITY): void {
 
   while (frameQueue.length > 0 && safeGuard < 30 && safeGuard < maxFrames) {
     const currentFrame = frameQueue.shift();
-    currentFrame?.callback(performance.now());
+    frameTimestamp += 100;
+    currentFrame?.callback(frameTimestamp);
     safeGuard += 1;
   }
+}
+
+async function runAnimationTask(
+  task: () => void | Promise<unknown>,
+  maxCycles = 80
+): Promise<void> {
+  let taskResult: void | Promise<unknown>;
+  await act(async () => {
+    taskResult = task();
+    await Promise.resolve();
+  });
+
+  await act(async () => {
+    const taskPromise = taskResult instanceof Promise ? taskResult : undefined;
+    let isSettled = taskPromise === undefined;
+
+    taskPromise?.finally(() => {
+      isSettled = true;
+    });
+
+    let idleCycles = 0;
+    for (let cycle = 0; cycle < maxCycles; cycle += 1) {
+      if (frameQueue.length > 0) {
+        flushAnimationFrames(1);
+        idleCycles = 0;
+      } else {
+        idleCycles += 1;
+      }
+
+      await Promise.resolve();
+
+      if (isSettled && idleCycles >= 2 && frameQueue.length === 0) {
+        break;
+      }
+    }
+
+    if (taskPromise !== undefined) {
+      await taskPromise;
+    }
+
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 }
 
 function attachContainer(
@@ -71,6 +116,14 @@ function attachContainer(
         y: top
       }) as DOMRect
   });
+  container.scrollTo = (optionsOrX?: ScrollToOptions | number, y?: number) => {
+    if (typeof optionsOrX === 'number') {
+      currentScrollTop = y ?? 0;
+      return;
+    }
+
+    currentScrollTop = optionsOrX?.top ?? currentScrollTop;
+  };
 
   (ref as { current: HTMLDivElement | null }).current = container;
   return container;
@@ -112,6 +165,7 @@ function attachRenderedItemNode(
 describe('useVirtualList', () => {
   beforeEach(() => {
     frameIdSeed = 0;
+    frameTimestamp = 0;
     frameQueue = [];
 
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -132,7 +186,7 @@ describe('useVirtualList', () => {
     vi.unstubAllGlobals();
   });
 
-  it('scrollToIndex 会同步真实容器 scrollTop 和可视区', () => {
+  it('scrollToIndex 会同步真实容器 scrollTop 和可视区', async () => {
     const items: ListItem[] = Array.from({ length: 5 }, (_, index) => ({
       id: `item-${index}`,
       label: `项目 ${index}`
@@ -155,9 +209,7 @@ describe('useVirtualList', () => {
       scrollHeight: 200
     });
 
-    act(() => {
-      result.current.scrollToIndex(3, 'start');
-    });
+    await runAnimationTask(() => result.current.scrollToIndex(3, 'start'));
 
     expect(container.scrollTop).toBe(120);
     expect(result.current.scrollTop).toBe(120);
@@ -166,7 +218,7 @@ describe('useVirtualList', () => {
     expect(result.current.visibleItems.map((item) => item.key)).toEqual(['item-3', 'item-4']);
   });
 
-  it('命中目标位置后会停止继续校正锚点', () => {
+  it('命中目标位置后会停止继续校正锚点', async () => {
     const items: ListItem[] = Array.from({ length: 5 }, (_, index) => ({
       id: `item-${index}`,
       label: `项目 ${index}`
@@ -189,20 +241,14 @@ describe('useVirtualList', () => {
       scrollHeight: 200
     });
 
-    act(() => {
-      result.current.scrollToIndex(3, 'start');
-    });
-
-    act(() => {
-      flushAnimationFrames(3);
-    });
+    await runAnimationTask(() => result.current.scrollToIndex(3, 'start'));
 
     expect(container.scrollTop).toBe(120);
     expect(result.current.scrollTop).toBe(120);
     expect(frameQueue).toHaveLength(0);
   });
 
-  it('目标节点已渲染时会基于 getBoundingClientRect 做 DOM 级纠偏', () => {
+  it('目标节点已渲染时会基于 getBoundingClientRect 做 DOM 级纠偏', async () => {
     const items: ListItem[] = Array.from({ length: 6 }, (_, index) => ({
       id: `item-${index}`,
       label: `项目 ${index}`
@@ -232,19 +278,13 @@ describe('useVirtualList', () => {
       top: (currentContainer) => 18 - (currentContainer.scrollTop - 120)
     });
 
-    act(() => {
-      result.current.scrollToIndex(3, 'start');
-    });
-
-    act(() => {
-      flushAnimationFrames(1);
-    });
+    await runAnimationTask(() => result.current.scrollToIndex(3, 'start'));
 
     expect(container.scrollTop).toBe(138);
     expect(result.current.scrollTop).toBe(138);
   });
 
-  it('不定高场景下 scrollToIndex 会在后续帧按最新测量结果继续校正', () => {
+  it('不定高场景下 scrollToIndex 会在后续帧按最新测量结果继续校正', async () => {
     const items: ListItem[] = Array.from({ length: 5 }, (_, index) => ({
       id: `item-${index}`,
       label: `项目 ${index}`
@@ -267,21 +307,10 @@ describe('useVirtualList', () => {
       scrollHeight: 260
     });
 
-    act(() => {
-      result.current.scrollToIndex(3, 'start');
+    await runAnimationTask(() => {
+      const scrollTask = result.current.scrollToIndex(3, 'start');
       result.current.setSize('item-0', 100);
-    });
-
-    act(() => {
-      flushAnimationFrames(1);
-    });
-
-    act(() => {
-      flushAnimationFrames(1);
-    });
-
-    act(() => {
-      flushAnimationFrames(2);
+      return scrollTask;
     });
 
     expect(container.scrollTop).toBe(180);
@@ -290,7 +319,7 @@ describe('useVirtualList', () => {
     expect(result.current.visibleItems.map((item) => item.key)).toEqual(['item-3', 'item-4']);
   });
 
-  it('树模式下 scrollToKey 会基于扁平化索引定位并做边界裁剪', () => {
+  it('树模式下 scrollToKey 会基于扁平化索引定位并做边界裁剪', async () => {
     const items: TreeItem[] = [
       {
         id: 'root',
@@ -323,9 +352,7 @@ describe('useVirtualList', () => {
       scrollHeight: 120
     });
 
-    act(() => {
-      result.current.scrollToKey('leaf-1', 'start');
-    });
+    await runAnimationTask(() => result.current.scrollToKey('leaf-1', 'start'));
 
     expect(result.current.flattenedItems.map((item) => item.key)).toEqual(['root', 'child-1', 'child-2', 'leaf-1']);
     expect(container.scrollTop).toBe(60);

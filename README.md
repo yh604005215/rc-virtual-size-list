@@ -4,7 +4,7 @@
 
 - 支持不定高列表
 - 支持树形列表展开/收起
-- 使用浏览器原生滚动容器，减少滚动状态漂移
+- 使用原生滚动容器作为真实滚动数据源，并提供同步的自定义滚动条 UI
 - 提供完整的中文文档、示例与单元测试
 
 ## 特性介绍
@@ -23,13 +23,16 @@
 
 `VirtualTreeList` 内置树形扁平化逻辑，仅渲染当前展开分支中的可见节点。这样可以在深层树结构下保持较低的渲染成本。
 
-### 3. 原生滚动容器
+### 3. 原生滚动容器 + 自定义滚动条 UI
 
-组件当前直接使用浏览器原生滚动条，虚拟区间计算以真实容器 `scrollTop` 为唯一数据源。这样做的主要收益是：
+组件内部仍然以真实滚动容器的 `scrollTop` 作为唯一数据源，虚拟区间、滚动定位和边界裁剪都基于原生滚动位置计算。与此同时，组件会渲染一套同步的自定义滚动条，用于统一视觉风格并提供拖拽交互。
+
+这样做的主要收益是：
 
 - 滚动到底部时边界更稳定
 - `scrollToIndex()` / `scrollToKey()` 与真实滚动位置更一致
-- 降低自定义滚动状态和真实 DOM 状态不一致带来的漂移问题
+- 降低内部受控滚动状态和真实 DOM 状态不一致带来的漂移问题
+- 保留自定义滚动条在视觉和交互上的可扩展能力
 
 ## 安装与启动
 
@@ -185,6 +188,19 @@ export function RefExample() {
 
 ## API 说明
 
+### 导出总览
+
+当前入口 `@local/virtual-size-list` 导出以下内容：
+
+- 组件：`VirtualList`、`VirtualTreeList`
+- 类型：`BaseVirtualListProps`、`ScrollAlignment`、`VirtualFlattenItem`、`VirtualItemContainerContext`
+- 类型：`VirtualKey`、`VirtualListProps`、`VirtualListRef`、`VirtualListRenderContext`
+- 类型：`VirtualRange`、`VirtualScrollChange`、`VirtualTreeListProps`
+
+样式入口：
+
+- `@local/virtual-size-list/styles.css`
+
 ### `VirtualList`
 
 用于普通虚拟列表。
@@ -200,7 +216,7 @@ export function RefExample() {
 | `itemStyle` | `CSSProperties \| ((context) => CSSProperties \| undefined)` | - | 列表项外层样式，默认会带树缩进，可按项覆盖 |
 | `itemIndent` | `number` | `20` | 树节点每层缩进像素值 |
 | `estimatedItemHeight` | `number` | `56` | 预估高度，影响首屏计算精度 |
-| `overscan` | `number` | `4` | 额外渲染缓冲项数 |
+| `overscan` | `number` | `4` | 额外渲染缓冲项数，值越大越不容易在高速滚动时出现空白，但渲染成本也会提高 |
 | `itemKey` | `(item: TItem) => VirtualKey` | - | 列表项唯一 key |
 | `renderItem` | `(context) => ReactNode` | - | 列表项渲染函数 |
 | `emptyContent` | `ReactNode` | `'暂无数据'` | 空态内容 |
@@ -217,6 +233,11 @@ export function RefExample() {
 | `defaultExpandedKeys` | `readonly VirtualKey[]` | `[]` | 默认展开节点 |
 | `expandedKeys` | `readonly VirtualKey[]` | - | 受控展开节点 |
 | `onExpandedKeysChange` | `(keys: VirtualKey[]) => void` | - | 展开状态变化回调 |
+
+补充说明：
+
+- `VirtualList` 不支持树形数据，`renderItem` 中的 `toggleExpand` 在普通列表场景下会是一个空操作。
+- `VirtualTreeList` 同时支持 `defaultExpandedKeys` 非受控模式和 `expandedKeys` + `onExpandedKeysChange` 受控模式。
 
 ### `renderItem` 回调上下文
 
@@ -254,17 +275,50 @@ export function RefExample() {
 | `getVisibleRange` | `() => VirtualRange` | 获取当前可视区间 |
 | `containerRef` | `RefObject<HTMLDivElement \| null>` | 视口 DOM 引用 |
 
+### `VirtualScrollChange`
+
+滚动回调 `onScrollChange` 的入参结构如下：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `scrollTop` | `number` | 当前真实滚动位置 |
+| `viewportHeight` | `number` | 当前视口高度 |
+| `totalHeight` | `number` | 当前测量快照下的总内容高度 |
+
+### `VirtualRange`
+
+可视区间相关回调和 ref 方法返回的结构如下：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `startIndex` | `number` | 当前渲染片段起始索引 |
+| `endIndex` | `number` | 当前渲染片段结束索引 |
+| `offsetTop` | `number` | 当前渲染片段距离画布顶部的偏移量 |
+| `offsetBottom` | `number` | 当前渲染片段距离画布底部的剩余占位高度 |
+| `totalHeight` | `number` | 当前测量快照下的总内容高度 |
+
 ## 设计取舍
 
-### 为什么不直接使用原生滚动容器
+### 为什么以原生 `scrollTop` 作为唯一事实来源
 
-当前版本已经切回原生滚动容器。主要原因是原先的受控滚动方案会额外维护一套内部 `scrollTop` 状态，在边界场景下容易和真实 DOM 滚动位置出现偏差，直接影响到底部判定和滚动定位精度。
+组件当前采用“原生滚动容器 + 自定义滚动条 UI”的组合方案：
+
+- 真实滚动发生在原生容器上
+- 虚拟区间计算读取真实容器 `scrollTop`
+- 自定义滚动条只负责展示当前位置和接收拖拽输入
+
+这样做的主要原因是，完全受控的滚动方案通常需要额外维护一套内部 `scrollTop` 状态，在边界场景下容易和真实 DOM 滚动位置出现偏差，直接影响到底部判定和滚动定位精度。
 
 在不定高场景下，滚动稳定性的核心仍然是：
 
 - 预估高度作为首屏占位
 - 异步批量校正真实高度
 - 用测量快照计算可视区间
+
+补充说明：
+
+- 自定义滚动条的职责是视觉统一和交互增强，不承担“限制滚动速度来避免白屏”的职责。
+- 如果出现快速滚动白屏，应该优先从 `overscan`、预估高度精度、渲染成本和占位策略上优化，而不是改变原生滚动行为。
 
 ## 开发命令
 

@@ -16,6 +16,13 @@
   overscroll-behavior: contain;
   user-select: none;
   touch-action: pan-y;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vsl-viewport::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .vsl-canvas {
@@ -53,6 +60,7 @@
   height: calc(100% - 16px);
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.14);
+  z-index: 1;
 }
 
 .vsl-scrollbar__thumb {
@@ -62,6 +70,7 @@
   border-radius: 999px;
   background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
   cursor: grab;
+  touch-action: none;
 }
 
 .vsl-scrollbar__thumb:active {

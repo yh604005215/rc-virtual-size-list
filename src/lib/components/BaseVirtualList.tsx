@@ -1,8 +1,10 @@
-import { forwardRef, useEffect, useImperativeHandle } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle } from 'react';
 import type { CSSProperties, ForwardedRef, ReactElement, Ref } from 'react';
 import type { BaseVirtualListProps, VirtualKey, VirtualListRef } from '../types';
 import { useVirtualList } from '../hooks/useVirtualList';
+import { clamp } from '../utils/range';
 import { VirtualItem } from './VirtualItem';
+import { VirtualScrollbar } from './VirtualScrollbar';
 
 interface BaseVirtualListInnerProps<TItem> extends BaseVirtualListProps<TItem> {
   itemChildren: ((item: TItem) => readonly TItem[] | undefined) | undefined;
@@ -79,6 +81,25 @@ function BaseVirtualListInner<TItem>(
   useEffect(() => {
     onVisibleRangeChange?.(visibleRange);
   }, [onVisibleRangeChange, rangeSignature, visibleRange]);
+
+  const handleScrollbarScrollTopChange = useCallback(
+    (nextScrollTop: number) => {
+      const container = containerRef.current;
+      if (container === null) {
+        return;
+      }
+
+      const maxScrollTop = Math.max(snapshot.totalHeight - height, 0);
+      const clampedScrollTop = clamp(nextScrollTop, 0, maxScrollTop);
+
+      if (Math.abs(container.scrollTop - clampedScrollTop) <= 0.5) {
+        return;
+      }
+
+      container.scrollTop = clampedScrollTop;
+    },
+    [containerRef, height, snapshot.totalHeight]
+  );
 
   const resolveItemClassName = (
     entry: (typeof visibleItems)[number]
@@ -161,6 +182,13 @@ function BaseVirtualListInner<TItem>(
           </div>
         )}
       </div>
+      <VirtualScrollbar
+        minThumbSize={40}
+        onScrollTopChange={handleScrollbarScrollTopChange}
+        scrollTop={scrollTop}
+        totalHeight={snapshot.totalHeight}
+        viewportHeight={height}
+      />
     </div>
   );
 }
