@@ -1,10 +1,11 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle } from 'react';
+import { forwardRef, useEffect, useImperativeHandle } from 'react';
 import type { CSSProperties, ForwardedRef, ReactElement, Ref } from 'react';
 import type { BaseVirtualListProps, VirtualKey, VirtualListRef } from '../types';
 import { useVirtualList } from '../hooks/useVirtualList';
 import { clamp } from '../utils/range';
 import { VirtualItem } from './VirtualItem';
 import { VirtualScrollbar } from './VirtualScrollbar';
+import { useMemoizedFn } from '../hooks/useMemoizedFn';
 
 interface BaseVirtualListInnerProps<TItem> extends BaseVirtualListProps<TItem> {
   itemChildren: ((item: TItem) => readonly TItem[] | undefined) | undefined;
@@ -32,7 +33,7 @@ function BaseVirtualListInner<TItem>(
     renderItem,
     emptyContent,
     onScrollChange,
-    onVisibleRangeChange
+    onVisibleRangeChange,
   } = props;
   const {
     canvasHeight,
@@ -46,7 +47,7 @@ function BaseVirtualListInner<TItem>(
     visibleItems,
     visibleRange,
     handleScroll,
-    windowTranslateY
+    windowTranslateY,
   } = useVirtualList({
     items,
     height,
@@ -54,7 +55,7 @@ function BaseVirtualListInner<TItem>(
     overscan,
     itemKey,
     itemChildren,
-    expandedKeySet: props.expandedKeySet
+    expandedKeySet: props.expandedKeySet,
   });
 
   useImperativeHandle(
@@ -63,7 +64,7 @@ function BaseVirtualListInner<TItem>(
       containerRef,
       scrollToIndex,
       scrollToKey,
-      getVisibleRange: () => visibleRange
+      getVisibleRange: () => visibleRange,
     }),
     [scrollToIndex, scrollToKey, visibleRange, containerRef]
   );
@@ -74,7 +75,7 @@ function BaseVirtualListInner<TItem>(
     onScrollChange?.({
       scrollTop,
       viewportHeight: height,
-      totalHeight: snapshot.totalHeight
+      totalHeight: snapshot.totalHeight,
     });
   }, [height, onScrollChange, scrollTop, snapshot.totalHeight]);
 
@@ -82,28 +83,23 @@ function BaseVirtualListInner<TItem>(
     onVisibleRangeChange?.(visibleRange);
   }, [onVisibleRangeChange, rangeSignature, visibleRange]);
 
-  const handleScrollbarScrollTopChange = useCallback(
-    (nextScrollTop: number) => {
-      const container = containerRef.current;
-      if (container === null) {
-        return;
-      }
+  const handleScrollbarScrollTopChange = useMemoizedFn((nextScrollTop: number) => {
+    const container = containerRef.current;
+    if (container === null) {
+      return;
+    }
 
-      const maxScrollTop = Math.max(snapshot.totalHeight - height, 0);
-      const clampedScrollTop = clamp(nextScrollTop, 0, maxScrollTop);
+    const maxScrollTop = Math.max(snapshot.totalHeight - height, 0);
+    const clampedScrollTop = clamp(nextScrollTop, 0, maxScrollTop);
 
-      if (Math.abs(container.scrollTop - clampedScrollTop) <= 0.5) {
-        return;
-      }
+    if (Math.abs(container.scrollTop - clampedScrollTop) <= 0.5) {
+      return;
+    }
 
-      container.scrollTop = clampedScrollTop;
-    },
-    [containerRef, height, snapshot.totalHeight]
-  );
+    container.scrollTop = clampedScrollTop;
+  });
 
-  const resolveItemClassName = (
-    entry: (typeof visibleItems)[number]
-  ): string => {
+  const resolveItemClassName = (entry: (typeof visibleItems)[number]): string => {
     const customClassName =
       typeof itemClassName === 'function'
         ? itemClassName({
@@ -112,7 +108,7 @@ function BaseVirtualListInner<TItem>(
             key: entry.key,
             depth: entry.depth,
             isExpanded: entry.isExpanded,
-            hasChildren: entry.hasChildren
+            hasChildren: entry.hasChildren,
           })
         : itemClassName;
 
@@ -121,9 +117,7 @@ function BaseVirtualListInner<TItem>(
       : `vsl-item ${customClassName}`;
   };
 
-  const resolveItemStyle = (
-    entry: (typeof visibleItems)[number]
-  ): CSSProperties => {
+  const resolveItemStyle = (entry: (typeof visibleItems)[number]): CSSProperties => {
     const customStyle =
       typeof itemStyle === 'function'
         ? itemStyle({
@@ -132,29 +126,31 @@ function BaseVirtualListInner<TItem>(
             key: entry.key,
             depth: entry.depth,
             isExpanded: entry.isExpanded,
-            hasChildren: entry.hasChildren
+            hasChildren: entry.hasChildren,
           })
         : itemStyle;
 
     return {
       paddingInlineStart: `${entry.depth * itemIndent}px`,
-      ...customStyle
+      ...customStyle,
     };
   };
 
   return (
-    <div className={`vsl-root${className ? ` ${className}` : ''}`} style={{ ...style, height, width }}>
-      <div
-        className="vsl-viewport"
-        ref={containerRef}
-        onScroll={handleScroll}
-      >
+    <div
+      className={`vsl-root${className ? ` ${className}` : ''}`}
+      style={{ ...style, height, width }}
+    >
+      <div className="vsl-viewport" ref={containerRef} onScroll={handleScroll}>
         {flattenedItems.length === 0 ? (
           <div className="vsl-empty">{emptyContent ?? '暂无数据'}</div>
         ) : (
           // 画布高度只在测量或数据变化时更新，滚动阶段仅平移当前渲染窗口。
           <div className="vsl-canvas" style={{ height: `${canvasHeight}px` }}>
-            <div className="vsl-window" style={{ transform: `translate3d(0, ${windowTranslateY}px, 0)` }}>
+            <div
+              className="vsl-window"
+              style={{ transform: `translate3d(0, ${windowTranslateY}px, 0)` }}
+            >
               {visibleItems.map((entry) => (
                 <VirtualItem
                   key={entry.key}
@@ -172,9 +168,9 @@ function BaseVirtualListInner<TItem>(
                     hasChildren: entry.hasChildren,
                     isVisible: true,
                     style: {
-                      minHeight: `${snapshot.sizes[entry.index] ?? estimatedItemHeight}px`
+                      minHeight: `${snapshot.sizes[entry.index] ?? estimatedItemHeight}px`,
                     },
-                    toggleExpand: () => props.toggleKey(entry.key)
+                    toggleExpand: () => props.toggleKey(entry.key),
                   })}
                 </VirtualItem>
               ))}
