@@ -1,7 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
 import type { UIEvent } from 'react';
 import type { ScrollAlignment, VirtualFlattenItem, VirtualKey, VirtualRange } from '../types';
-import { calculateVisibleRange, getScrollTopForIndex, type MeasurementSnapshot } from '../utils/range';
+import {
+  calculateVisibleRange,
+  getScrollTopForIndex,
+  type MeasurementSnapshot,
+} from '../utils/range';
 import { correctAnchorScrollPosition } from '../utils/anchor';
 import { findIndexByKey } from '../utils/list';
 import { flattenTree } from '../utils/tree';
@@ -12,6 +16,7 @@ import { getDomHeight, scrollToByRaf } from '../utils/domUtil';
 const UPWARD_SCROLL_CORRECTION_FACTOR = 1.05;
 const DOWNWARD_SCROLL_CORRECTION_FACTOR = 0.95;
 const MAX_DIRECTIONAL_SCROLL_CORRECTION_OFFSET = 720;
+const SCROLL_TOP_UPDATE_THRESHOLD = 3;
 
 export interface UseVirtualListOptions<TItem> {
   items: readonly TItem[];
@@ -38,36 +43,50 @@ export interface UseVirtualListApi<TItem> {
   scrollToKey: (key: VirtualKey, align?: ScrollAlignment) => void;
 }
 
-export function useVirtualList<TItem>(options: UseVirtualListOptions<TItem>): UseVirtualListApi<TItem> {
-  const { items, height, estimatedItemHeight, overscan, itemKey, itemChildren, expandedKeySet } = options;
+export function useVirtualList<TItem>(
+  options: UseVirtualListOptions<TItem>
+): UseVirtualListApi<TItem> {
+  const { items, height, estimatedItemHeight, overscan, itemKey, itemChildren, expandedKeySet } =
+    options;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  const lastTrackedScrollTopRef = useRef(0);
 
-  const handleScroll = useMemoizedFn((event: UIEvent<HTMLDivElement>) => {
-    setScrollTop(event.currentTarget.scrollTop);
+  const handleScroll = useMemoizedFn(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+    }
+    rafRef.current = requestAnimationFrame(() => {
+      const currentScrollTop = containerRef.current?.scrollTop || 0;
+      if (
+        Math.abs(currentScrollTop - lastTrackedScrollTopRef.current) <= SCROLL_TOP_UPDATE_THRESHOLD
+      ) {
+        return;
+      }
+      lastTrackedScrollTopRef.current = currentScrollTop;
+      setScrollTop(currentScrollTop);
+    });
   });
 
-  const flattenedItems = useMemo(
-    () => {
-      // 仅在树形模式下透传 children getter，避免 exactOptionalPropertyTypes 下的类型污染。
-      const flattenOptions =
-        itemChildren === undefined
-          ? {
+  const flattenedItems = useMemo(() => {
+    // 仅在树形模式下透传 children getter，避免 exactOptionalPropertyTypes 下的类型污染。
+    const flattenOptions =
+      itemChildren === undefined
+        ? {
             items,
             getKey: itemKey,
-            expandedKeys: new Set<VirtualKey>()
+            expandedKeys: new Set<VirtualKey>(),
           }
-          : {
+        : {
             items,
             getKey: itemKey,
             getChildren: itemChildren,
-            expandedKeys: expandedKeySet
+            expandedKeys: expandedKeySet,
           };
 
-      return flattenTree(flattenOptions);
-    },
-    [expandedKeySet, itemChildren, itemKey, items]
-  );
+    return flattenTree(flattenOptions);
+  }, [expandedKeySet, itemChildren, itemKey, items]);
 
   const { snapshot, setSize } = useVirtualMeasurements(flattenedItems, estimatedItemHeight);
 
@@ -108,66 +127,58 @@ export function useVirtualList<TItem>(options: UseVirtualListOptions<TItem>): Us
     }
   );
 
-  const scrollToIndex = useMemoizedFn(
-     async (index: number, align: ScrollAlignment = 'start') => {
-      if (containerRef.current === null) {
-        return;
-      }
-
-      const targetItem = flattenedItems[index];
-      if (targetItem === undefined) {
-        return;
-      }
-
-      const container = containerRef.current;
-      const containerHeight = getDomHeight(container);
-      const targetScrollTop = getScrollTopForIndex(snapshot, containerHeight, index, align);
-      const correctionStep = Math.max(containerHeight * 0.5, estimatedItemHeight);
-      const scrollDirection =
-        index < visibleRange.startIndex
-          ? 'up'
-          : index > visibleRange.endIndex
-            ? 'down'
-            : 'none';
-      const adjustedTargetScrollTop = getAdjustedTargetScrollTop(targetScrollTop, scrollDirection);
-
-      await scrollToByRaf(container, adjustedTargetScrollTop);
-      setScrollTop(container.scrollTop);
-      await correctAnchorScrollPosition({
-        container,
-        targetKey: targetItem.key,
-        align,
-        scrollDirection,
-        correctionStep
-      });
-      setScrollTop(container.scrollTop);
+  const scrollToIndex = useMemoizedFn(async (index: number, align: ScrollAlignment = 'start') => {
+    if (containerRef.current === null) {
+      return;
     }
-  );
 
-  const scrollToKey = useMemoizedFn(
-    (key: VirtualKey, align: ScrollAlignment = 'start') => {
-      const targetIndex = findIndexByKey(
-        itemChildren === undefined
-          ? {
+    const targetItem = flattenedItems[index];
+    if (targetItem === undefined) {
+      return;
+    }
+
+    const container = containerRef.current;
+    const containerHeight = getDomHeight(container);
+    const targetScrollTop = getScrollTopForIndex(snapshot, containerHeight, index, align);
+    const correctionStep = Math.max(containerHeight * 0.5, estimatedItemHeight);
+    const scrollDirection =
+      index < visibleRange.startIndex ? 'up' : index > visibleRange.endIndex ? 'down' : 'none';
+    const adjustedTargetScrollTop = getAdjustedTargetScrollTop(targetScrollTop, scrollDirection);
+
+    await scrollToByRaf(container, adjustedTargetScrollTop);
+    setScrollTop(container.scrollTop);
+    await correctAnchorScrollPosition({
+      container,
+      targetKey: targetItem.key,
+      align,
+      scrollDirection,
+      correctionStep,
+    });
+    setScrollTop(container.scrollTop);
+  });
+
+  const scrollToKey = useMemoizedFn((key: VirtualKey, align: ScrollAlignment = 'start') => {
+    const targetIndex = findIndexByKey(
+      itemChildren === undefined
+        ? {
             items,
             targetKey: key,
-            getKey: itemKey
+            getKey: itemKey,
           }
-          : {
+        : {
             items,
             targetKey: key,
             getKey: itemKey,
             getChildren: itemChildren,
-            expandedKeys: expandedKeySet
+            expandedKeys: expandedKeySet,
           }
-      );
-      if (targetIndex < 0) {
-        return;
-      }
-
-      scrollToIndex(targetIndex, align);
+    );
+    if (targetIndex < 0) {
+      return;
     }
-  );
+
+    scrollToIndex(targetIndex, align);
+  });
 
   const canvasHeight = Math.max(snapshot.totalHeight, height);
   const windowTranslateY = visibleRange.offsetTop;
